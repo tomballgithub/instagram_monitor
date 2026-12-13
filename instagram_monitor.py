@@ -6226,7 +6226,64 @@ def check_internet(url=None, timeout=None, quiet=False):
         # Quiet callers render the failure themselves, which doctor needs so nothing lands on its progress line
         if not quiet:
             print(f"* No connectivity, please check your network:\n\n{e}")
+            print_connectivity_diagnosis(url, timeout)
         return False
+
+
+# How many IP lookup endpoints the connectivity diagnosis tries, so a dead proxy delays the report by seconds instead of minutes
+CONNECTIVITY_DIAGNOSIS_IP_ENDPOINTS = 2
+
+
+# Requests one URL once and returns the response (None when nothing came back) with a one-line outcome, for the connectivity diagnosis
+def probe_url_once(url, timeout, proxies, verify):
+    try:
+        # Certificate verification follows VERIFY_SSL, which the local operator turns off only for an intercepting network
+
+        # codeql[py/request-without-cert-validation]
+        response = req.get(url, headers={'User-Agent': USER_AGENT}, timeout=timeout, verify=verify, proxies=proxies)
+    except req.RequestException as exc:
+        return None, format_error_message(exc)
+    return response, f"HTTP {response.status_code}"
+
+
+# Looks up the outbound IP address through the proxy, asking each of the first few endpoints once with no retry or wait
+def proxy_exit_ip_once(timeout) -> str:
+    try:
+        urls = normalize_ip_address_urls()
+    except ValueError as exc:
+        return f"(unavailable: {format_error_message(exc)})"
+    last_outcome = "no endpoint answered"
+    for url in urls[:CONNECTIVITY_DIAGNOSIS_IP_ENDPOINTS]:
+        response, last_outcome = probe_url_once(url, timeout, get_proxies(), get_proxies_ssl())
+        if response is None:
+            continue
+        if response.status_code >= 400:
+            refusal = proxy_refusal_details(response.headers)
+            last_outcome = f"{last_outcome} ({refusal})" if refusal else last_outcome
+            continue
+        try:
+            return _extract_ip_address_response(response)
+        except ValueError as exc:
+            last_outcome = format_error_message(exc)
+    return f"(unavailable: {last_outcome})"
+
+
+# Prints the proxy settings, the address the proxy exits from and whether the check URL answers without the proxy, so a failed
+# startup check shows where the break is; the proxy URL is shown without its credentials
+def print_connectivity_diagnosis(url, timeout):
+    rows = [("Proxy enabled", "Yes" if PROXY_ENABLED else "No")]
+    if PROXY_ENABLED:
+        rows.append(("Proxy URL", proxy_destination_display()))
+        rows.append(("IP address through the proxy", proxy_exit_ip_once(timeout)))
+        direct_proxies, verify = media_request_settings(False)
+        response, outcome = probe_url_once(url, timeout, direct_proxies, verify)
+        answer = f"reachable ({outcome})" if response is not None else f"not reachable ({outcome})"
+        rows.append((f"{mask_url_credentials(url)} without the proxy", answer))
+    width = max(len(label) for label, _ in rows) + 2
+    print("\n* Connectivity diagnosis:")
+    for label, value in rows:
+        print(f"  {label + ':':<{width}}{value}")
+    print()
 
 
 # Clears the terminal screen

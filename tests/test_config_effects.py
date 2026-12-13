@@ -60,6 +60,126 @@ class TestConnectivityCheckResolution:
         assert seen == ["https://first.example", "https://second.example"]
 
 
+class FakeProbeAnswer:
+    # Stands in for a response with the few members the connectivity diagnosis reads
+    def __init__(self, status=200, text="203.0.113.7", headers=None):
+        self.status_code = status
+        self.text = text
+        self.headers = headers or {}
+
+    # Answers like a plain-text IP service, which has no JSON body
+    def json(self):
+        raise ValueError("not json")
+
+
+class TestConnectivityDiagnosis:
+    PROXY_WITH_CREDENTIALS = "http://proxyuser:proxysecret@proxy.example:8080"
+    CHECK_URL = "https://probe.example/ping"
+
+    # Routes each request to the proxy or direct handler and records (url, proxied) so the tests can see which path asked
+    def install_requests(self, im_module, monkeypatch, proxied, direct):
+        calls = []
+
+        def fake_get(url, **kwargs):
+            proxies = kwargs.get("proxies") or {}
+            calls.append((url, bool(proxies)))
+            return (proxied if proxies else direct)(url)
+
+        monkeypatch.setattr(im_module.req, "get", fake_get)
+        monkeypatch.setattr(im_module, "CHECK_INTERNET_URL", self.CHECK_URL)
+        return calls
+
+    # Turns the proxy on with a URL that carries credentials, which must never reach the screen
+    def enable_proxy(self, im_module, monkeypatch):
+        monkeypatch.setattr(im_module, "PROXY_ENABLED", True)
+        monkeypatch.setattr(im_module, "PROXY_URL", self.PROXY_WITH_CREDENTIALS)
+        monkeypatch.setattr(im_module, "PROXY_CERT_PATH", "")
+
+    # Verifies a proxied failure shows the proxy state, its address without credentials, the exit IP and the direct result
+    def test_proxy_failure_shows_state_url_exit_ip_and_direct_result(self, im_module, monkeypatch, capsys):
+        self.enable_proxy(im_module, monkeypatch)
+
+        def proxied(url):
+            if url == self.CHECK_URL:
+                raise im_module.req.RequestException("Read timed out. (read timeout=5)")
+            return FakeProbeAnswer(text="203.0.113.7")
+
+        calls = self.install_requests(im_module, monkeypatch, proxied, lambda url: FakeProbeAnswer(status=200))
+
+        assert im_module.check_internet() is False
+        out = capsys.readouterr().out
+        assert "Proxy enabled:" in out and "Yes" in out
+        assert "http://proxy.example:8080" in out
+        assert "proxyuser" not in out and "proxysecret" not in out
+        assert "203.0.113.7" in out
+        assert "without the proxy" in out and "reachable (HTTP 200)" in out
+        assert (self.CHECK_URL, False) in calls, "the direct request must go without the proxy"
+
+    # Verifies a direct failure is reported as not reachable, so a dead connection is told apart from a bad proxy
+    def test_direct_failure_is_reported_as_not_reachable(self, im_module, monkeypatch, capsys):
+        self.enable_proxy(im_module, monkeypatch)
+
+        def refuse(url):
+            raise im_module.req.RequestException("Connection refused")
+
+        self.install_requests(im_module, monkeypatch, refuse, refuse)
+
+        assert im_module.check_internet() is False
+        out = capsys.readouterr().out
+        assert "not reachable" in out
+        assert "IP address through the proxy:" in out and "(unavailable:" in out
+
+    # Verifies the exit IP lookup stops after a few endpoints so a dead proxy cannot hold the failure report for minutes
+    def test_exit_ip_lookup_is_bounded(self, im_module, monkeypatch):
+        self.enable_proxy(im_module, monkeypatch)
+
+        def refuse(url):
+            raise im_module.req.RequestException("Connection refused")
+
+        calls = self.install_requests(im_module, monkeypatch, refuse, refuse)
+
+        assert im_module.proxy_exit_ip_once(5).startswith("(unavailable:")
+        assert len(calls) == im_module.CONNECTIVITY_DIAGNOSIS_IP_ENDPOINTS
+
+    # Verifies a proxy that refuses the lookup names its reason, which is the line that explains a Bright Data policy block
+    def test_exit_ip_refusal_names_the_proxy_reason(self, im_module, monkeypatch):
+        self.enable_proxy(im_module, monkeypatch)
+        refusal = FakeProbeAnswer(status=402, headers={"x-brd-err-code": "policy_20140"})
+        self.install_requests(im_module, monkeypatch, lambda url: refusal, lambda url: FakeProbeAnswer())
+
+        result = im_module.proxy_exit_ip_once(5)
+
+        assert "HTTP 402" in result and "policy_20140" in result
+
+    # Verifies a run with no proxy says so and makes no request beyond the failed check, since a direct retry would repeat it
+    def test_no_proxy_adds_one_line_and_no_requests(self, im_module, monkeypatch, capsys):
+        monkeypatch.setattr(im_module, "PROXY_ENABLED", False)
+
+        def refuse(url):
+            raise im_module.req.RequestException("Connection refused")
+
+        calls = self.install_requests(im_module, monkeypatch, refuse, refuse)
+
+        assert im_module.check_internet() is False
+        out = capsys.readouterr().out
+        assert "Proxy enabled:" in out and "No" in out
+        assert "Proxy URL" not in out and "without the proxy" not in out
+        assert len(calls) == 1
+
+    # Verifies a quiet caller, which doctor is, gets no diagnosis and no extra requests
+    def test_quiet_check_prints_nothing_and_asks_once(self, im_module, monkeypatch, capsys):
+        self.enable_proxy(im_module, monkeypatch)
+
+        def refuse(url):
+            raise im_module.req.RequestException("Connection refused")
+
+        calls = self.install_requests(im_module, monkeypatch, refuse, refuse)
+
+        assert im_module.check_internet(quiet=True) is False
+        assert capsys.readouterr().out == ""
+        assert len(calls) == 1
+
+
 class TestLivenessReminderRecomputation:
     # Verifies the reminder follows the configured liveness interval whatever the check interval is
     @pytest.mark.parametrize("check_interval,liveness_interval,expected", [(300, 43200, 43200), (600, 43200, 43200), (3600, 21600, 21600), (5400, 43200, 43200), (86400, 43200, 43200)])
