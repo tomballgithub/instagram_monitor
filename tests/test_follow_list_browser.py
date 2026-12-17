@@ -97,6 +97,44 @@ class TestBrowserProgress:
         assert len(im_module.BROWSER_STAGE_READING) == len(im_module.BROWSER_STAGE_COOLDOWN)
         assert len(widths) == 1
 
+    # The reading and cooldown statuses name how the names arrive, the dialog unless the list is being carried on directly
+    def test_the_statuses_name_the_method(self, im_module, monkeypatch, browser_progress_bar):
+        bar, _ = browser_progress_bar
+        monkeypatch.delattr(im_module._thread_local, "browser_read_method", raising=False)
+
+        im_module.browser_follow_list_progress(im_module.BROWSER_STAGE_READING)
+        assert bar.unit.startswith("Reading names via scrolling")
+        im_module.browser_follow_list_progress(im_module.BROWSER_STAGE_COOLDOWN)
+        assert bar.unit.startswith("Cooldown wait via scrolling")
+
+        monkeypatch.setattr(im_module._thread_local, "browser_read_method", im_module.BROWSER_READ_VIA_DIRECT, raising=False)
+        im_module.browser_follow_list_progress(im_module.BROWSER_STAGE_READING)
+        assert bar.unit.startswith("Reading names via direct")
+        im_module.browser_follow_list_progress(im_module.BROWSER_STAGE_COOLDOWN)
+        assert bar.unit.startswith("Cooldown wait via direct")
+
+    # The statuses swapped on every page keep the bar the same width within a method, which is what stops it flickering
+    @pytest.mark.parametrize("method", ["BROWSER_READ_VIA_SCROLLING", "BROWSER_READ_VIA_DIRECT"])
+    def test_each_method_keeps_the_bar_width(self, im_module, monkeypatch, browser_progress_bar, method):
+        bar, _ = browser_progress_bar
+        monkeypatch.setattr(im_module._thread_local, "browser_read_method", getattr(im_module, method), raising=False)
+        widths = set()
+
+        for stage in (im_module.BROWSER_STAGE_READING, im_module.BROWSER_STAGE_COOLDOWN, im_module.BROWSER_STAGE_READING, im_module.BROWSER_STAGE_COOLDOWN):
+            im_module.browser_follow_list_progress(stage)
+            widths.add(bar.format_meter(**bar.format_dict).rfind("| "))
+
+        assert len(widths) == 1
+
+    # A step that is not a way of reading keeps its own text, with no method added
+    def test_other_statuses_name_no_method(self, im_module, browser_progress_bar):
+        bar, _ = browser_progress_bar
+
+        im_module.browser_follow_list_progress("Waiting to retry")
+
+        assert bar.unit.startswith("Waiting to retry, mins=")
+        assert "via" not in bar.unit
+
     # Names excluded by the daily budget are also excluded from the displayed count
     def test_the_budget_caps_displayed_progress(self, im_module, monkeypatch, browser_progress_bar):
         bar, _ = browser_progress_bar

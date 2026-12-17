@@ -14675,12 +14675,23 @@ BROWSER_STAGE_COOLDOWN = "Cooldown wait"
 # Reading a rendered dialog takes a fraction of a second, so without a minimum the status flashed by too fast to read
 BROWSER_STAGE_MIN_SECONDS = 0.5
 
+# How the names reach the scan, which the reading and cooldown statuses name ("Reading names via scrolling")
+# A list carried on by asking for each page directly never touches the browser window, so it stops changing and shows a
+# busy cursor while the bar keeps moving, and the status is how that is told apart from a stalled scan
+# The reading and cooldown statuses of one method are the same length, so the bar keeps its width as they alternate on every page,
+# and it changes width only once, when a scan switches method
+BROWSER_READ_VIA_SCROLLING = "scrolling"
+BROWSER_READ_VIA_DIRECT = "direct"
+
 
 # Updates the current thread's browser scan status and count without HTTP response hooks
 def browser_follow_list_progress(stage: str, increment: int = 0) -> None:
     thread_pbar = getattr(_thread_local, 'pbar', None)
     if thread_pbar is None:
         return
+    # Only the two statuses swapped on every page name the method, since the others describe a step rather than a way of reading
+    if stage in (BROWSER_STAGE_READING, BROWSER_STAGE_COOLDOWN):
+        stage = f"{stage} via {getattr(_thread_local, 'browser_read_method', BROWSER_READ_VIA_SCROLLING)}"
     if thread_pbar.total is not None and thread_pbar.n + increment > thread_pbar.total:
         thread_pbar.total = thread_pbar.n + increment
     elapsed_minutes = thread_pbar.format_dict['elapsed'] / 60
@@ -14908,7 +14919,10 @@ class BrowserFollowListWatcher:
         wait = max(0.0, float(FOLLOW_LIST_BROWSER_RESUME_WAIT))
         reason = self.last_transient or "no page arrived"
         print_above_progress(f"* The list stopped growing ({reason}). Asking Instagram for the next page directly, up to {tries} tries for each page, {int(wait)} seconds apart")
+        # The window is left as the failed page left it, with its spinner and a busy cursor, until the scan ends
+        debug_print("Instagram browser follow list read switched to direct page requests", reason=reason, browser_window="does not change while names are read this way, the bar status says 'via direct'")
         self.resuming = True
+        _thread_local.browser_read_method = BROWSER_READ_VIA_DIRECT
         failures = 0
         try:
             while self.cursor and not self.ended:
@@ -14969,6 +14983,7 @@ class BrowserFollowListWatcher:
                 page.wait_for_timeout(int(wait * 1000))
         finally:
             self.resuming = False
+            _thread_local.browser_read_method = BROWSER_READ_VIA_SCROLLING
 
     # Takes in the names of one page and returns how many were already known, which are the slots the page lost
     def remember(self, names) -> int:

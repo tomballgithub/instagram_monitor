@@ -824,6 +824,45 @@ class TestResumingAStalledList:
         assert page.waits[0] == 10000 and 2000 <= page.waits[1] <= 3000
         assert watcher.ended and watcher.resumed_pages == 2 and watcher.resumed_names == 3 and watcher.resume_stopped == ""
 
+    # While a list is carried on directly the bar says so on every page, and the scrolling wording comes back when it ends
+    def test_the_bar_names_the_direct_method_while_resuming(self, im_module, monkeypatch):
+        monkeypatch.setattr(im_module._thread_local, "browser_read_method", im_module.BROWSER_READ_VIA_SCROLLING, raising=False)
+        watcher = self.watcher_after_one_page(im_module)
+        watcher.on_response(failed_answer(CURSOR_URL, 502))
+        page = FakeRefetchPage([resumed_page(["c"], "50"), resumed_page(["d"], None)])
+        seen = []
+
+        for _batch in watcher.resume(page, 1, set()):
+            seen.append(im_module._thread_local.browser_read_method)
+
+        assert seen == [im_module.BROWSER_READ_VIA_DIRECT, im_module.BROWSER_READ_VIA_DIRECT]
+        assert im_module._thread_local.browser_read_method == im_module.BROWSER_READ_VIA_SCROLLING
+
+    # A resume that ends before its first page, or is stopped, still puts the scrolling wording back
+    def test_a_stopped_resume_restores_the_scrolling_wording(self, im_module, monkeypatch):
+        monkeypatch.setattr(im_module._thread_local, "browser_read_method", im_module.BROWSER_READ_VIA_SCROLLING, raising=False)
+        watcher = self.watcher_after_one_page(im_module)
+        stop = threading.Event()
+        stop.set()
+
+        assert list(watcher.resume(FakeRefetchPage([]), 1, set(), stop)) == []
+
+        assert im_module._thread_local.browser_read_method == im_module.BROWSER_READ_VIA_SCROLLING
+
+    # The debug output says why the browser window stops changing, which the bar status alone does not explain
+    def test_debug_output_explains_the_frozen_window(self, im_module, monkeypatch):
+        lines = []
+        monkeypatch.setattr(im_module, "debug_print", lambda message, **details: lines.append((message, details)))
+        watcher = self.watcher_after_one_page(im_module)
+        watcher.on_response(failed_answer(CURSOR_URL, 502))
+
+        list(watcher.resume(FakeRefetchPage([resumed_page(["c"], None)]), 1, set()))
+
+        switched = [details for message, details in lines if "switched to direct page requests" in message]
+        assert len(switched) == 1
+        assert "HTTP 502" in switched[0]["reason"]
+        assert "does not change" in switched[0]["browser_window"]
+
     # A request that never completed is retried like a gateway error, whether the page reports it or the script throws
     @pytest.mark.parametrize("first", [{"status": 0, "error": "TypeError: Failed to fetch"}, RuntimeError("Execution context was destroyed")])
     def test_a_dropped_request_is_retried(self, im_module, first):
