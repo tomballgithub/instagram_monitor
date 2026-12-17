@@ -363,6 +363,26 @@ class TestProxyMediaChoice:
         assert (im_module.PROXY_PROFILE_PICTURE, im_module.PROXY_MEDIA) == (picture, media)
 
 
+class TestFirstCheckPromptChoice:
+    # A run with nothing set does not ask when the first check should happen, so an unattended run never waits for an answer
+    def test_a_run_with_nothing_set_does_not_prompt(self, im_module, monkeypatch, tmp_path, restored_globals):
+        run_startup(im_module, monkeypatch, tmp_path)
+
+        assert im_module.PROMPT_FIRST_CHECK is False
+
+    # The configuration file turns the prompts on
+    def test_the_config_file_turns_the_prompts_on(self, im_module, monkeypatch, tmp_path, restored_globals):
+        run_startup(im_module, monkeypatch, tmp_path, config_text="PROMPT_FIRST_CHECK = True\n")
+
+        assert im_module.PROMPT_FIRST_CHECK is True
+
+    # A value that is not True or False is reported at startup like the other switches
+    def test_a_value_that_is_not_a_boolean_is_reported(self, im_module, monkeypatch):
+        monkeypatch.setattr(im_module, "PROMPT_FIRST_CHECK", "yes")
+
+        assert any(problem.startswith("PROMPT_FIRST_CHECK") for problem in im_module.runtime_boolean_errors())
+
+
 class TestEarlyStartupTimestamps:
     # LOCAL_TIMEZONE still holds the 'Auto' sentinel until it is resolved, which is not a zone pytz can build
     def test_a_timestamp_survives_the_unresolved_timezone(self, im_module, monkeypatch):

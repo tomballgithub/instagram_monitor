@@ -650,6 +650,13 @@ MAX_H2 = 23
 # the count again
 DAYS_BETWEEN = 0
 
+# Whether the monitor asks at startup when the first check should happen and whether to also check right now
+# False = do not ask, the first check follows the usual schedule, which is what an unattended run needs
+# True = ask 'When would you like the first check to occur?' (0 = today, 1 = tomorrow, ...), and then whether to run a
+# check now, bypassing CHECK_POSTS_IN_HOURS_RANGE, which is for testing
+# It asks only while DAYS_BETWEEN is above 1, CHECK_POSTS_IN_HOURS_RANGE is True and the monitor runs in a terminal
+PROMPT_FIRST_CHECK = False
+
 # Delay for fetching other data to avoid captcha checks and detection of automated tools
 NEXT_OPERATION_DELAY = 0.7
 
@@ -1044,6 +1051,7 @@ MAX_H1 = 0
 MIN_H2 = 0
 MAX_H2 = 0
 DAYS_BETWEEN = 0
+PROMPT_FIRST_CHECK = False
 NEXT_OPERATION_DELAY = 0
 TARGET_USERNAMES = []
 MULTI_TARGET_STAGGER = 0
@@ -13781,7 +13789,7 @@ def shift_check_by_days(now_dt: datetime, planned_dt: datetime, days: int) -> da
 
 
 # Days to skip before the first check of this run, where 0 is today and 1 is tomorrow
-# It is asked at startup when DAYS_BETWEEN is above 1, so a restart does not have to check on a day the schedule skips
+# It is asked at startup when PROMPT_FIRST_CHECK is on and DAYS_BETWEEN is above 1, so a restart does not have to check on a day the schedule skips
 FIRST_CHECK_SKIP_DAYS = 0
 
 # Targets that have not yet had FIRST_CHECK_SKIP_DAYS applied to their first check, so each is delayed once and a restarted pass is not
@@ -13822,9 +13830,9 @@ def ask_check_now() -> bool:
         print("  Please answer y or n.")
 
 
-# Asks how many days to skip before the first check when DAYS_BETWEEN spaces checks by more than a day, and then whether to
-# also check right now. 0, which is also the answer to a bare Enter, means today and 1 means tomorrow. A run with no terminal
-# to ask keeps today and does not check early. The answers are applied later, in the wait before a target's first request, so
+# Asks how many days to skip before the first check when PROMPT_FIRST_CHECK is on and DAYS_BETWEEN spaces checks by more than
+# a day, and then whether to also check right now. 0, which is also the answer to a bare Enter, means today and 1 means
+# tomorrow. A run with PROMPT_FIRST_CHECK off, or with no terminal to ask, keeps today and does not check early. The answers are applied later, in the wait before a target's first request, so
 # the rest of the start-up still runs now
 def ask_first_check_days(targets=()) -> int:
     global FIRST_CHECK_SKIP_DAYS
@@ -13832,7 +13840,7 @@ def ask_first_check_days(targets=()) -> int:
     FIRST_CHECK_PENDING.clear()
     FIRST_CHECK_NOW.clear()
     FIRST_CHECK_NEXT.clear()
-    if DAYS_BETWEEN <= 1 or not CHECK_POSTS_IN_HOURS_RANGE or DASHBOARD_ENABLED or not sys.stdin or not sys.stdin.isatty():
+    if not PROMPT_FIRST_CHECK or DAYS_BETWEEN <= 1 or not CHECK_POSTS_IN_HOURS_RANGE or DASHBOARD_ENABLED or not sys.stdin or not sys.stdin.isatty():
         return FIRST_CHECK_SKIP_DAYS
     # A blank line sets the questions apart from the start-up output above them, and they follow as sub-items of the setting
     print("")

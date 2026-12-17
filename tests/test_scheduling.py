@@ -218,10 +218,11 @@ class TestFirstCheckDays:
     START = datetime(2024, 1, 1, 20, 10, 0)
 
     @pytest.fixture(autouse=True)
-    # Spaces checks by two days inside a 22:00 to 23:59 window, which is the case that asks
+    # Spaces checks by two days inside a 22:00 to 23:59 window with the prompts switched on, which is the case that asks
     def two_days(self, im_module, monkeypatch):
         _enable_hours(monkeypatch, im_module, 22, 23, 0, 0)
         monkeypatch.setattr(im_module, "DAYS_BETWEEN", 2)
+        monkeypatch.setattr(im_module, "PROMPT_FIRST_CHECK", True)
         monkeypatch.setattr(im_module, "DASHBOARD_ENABLED", False)
         monkeypatch.setattr(im_module, "TIME_FORMAT_12H", False)
         monkeypatch.setattr(im_module, "now_local_naive", lambda: self.START)
@@ -341,8 +342,9 @@ class TestFirstCheckDays:
 
         assert im_module.ask_first_check_days() == 0
 
-    # Nothing is asked when the schedule has no skipped day, or no hour ranges to place the check in, or nobody to answer
-    @pytest.mark.parametrize("setting, value", [("DAYS_BETWEEN", 0), ("DAYS_BETWEEN", 1), ("CHECK_POSTS_IN_HOURS_RANGE", False), ("DASHBOARD_ENABLED", True)])
+    # Nothing is asked when the prompts are switched off, which is the default, or the schedule has no skipped day, or no hour
+    # ranges to place the check in, or nobody to answer
+    @pytest.mark.parametrize("setting, value", [("PROMPT_FIRST_CHECK", False), ("DAYS_BETWEEN", 0), ("DAYS_BETWEEN", 1), ("CHECK_POSTS_IN_HOURS_RANGE", False), ("DASHBOARD_ENABLED", True)])
     def test_nothing_is_asked_without_a_skipped_day(self, im_module, monkeypatch, setting, value):
         asked = self.answers(im_module, monkeypatch, "3")
         monkeypatch.setattr(im_module, setting, value)
